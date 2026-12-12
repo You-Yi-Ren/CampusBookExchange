@@ -1,0 +1,2 @@
+# Apache（XAMPP）：禁止直接瀏覽本資料夾
+Require all denied

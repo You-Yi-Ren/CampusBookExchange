@@ -1,0 +1,8 @@
+# 個人資料庫設定（含密碼，不可上傳）
+includes/config.local.php
+
+# 系統與編輯器暫存
+.DS_Store
+Thumbs.db
+*.log
+__pycache__/
