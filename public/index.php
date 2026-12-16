@@ -1,6 +1,7 @@
 <?php
 /** 首頁：搜尋列＋未售出書籍列表（篩選、分頁）。JOIN + COUNT */
 require __DIR__ . '/../includes/functions.php';
+require __DIR__ . '/../includes/images.php';
 
 $keyword  = input('q', 'get');
 $category = input('category', 'get');
@@ -50,7 +51,8 @@ $offset = ($page - 1) * $perPage;
 
 // LIMIT/OFFSET 為程式計算出的整數，不含使用者原始字串
 $books = query(
-    "SELECT b.BookID, b.Title, b.Author, b.Price, b.BookCondition, c.CategoryName, s.BookStatus
+    "SELECT b.BookID, b.Title, b.Author, b.Price, b.BookCondition, c.CategoryName, s.BookStatus,
+            (SELECT i.UploadedAt FROM book_image i WHERE i.BookID = b.BookID AND i.ImageNo = 1) AS CoverAt
      $from ORDER BY b.ListedAt DESC, b.BookID DESC LIMIT $perPage OFFSET $offset",
     $params
 )->fetchAll();
@@ -87,12 +89,18 @@ require __DIR__ . '/../includes/header.php';
 <?php endif; ?>
 <div class="grid">
 <?php foreach ($books as $b): ?>
-  <article class="card">
+  <article class="card book">
+    <a href="book_detail.php?id=<?= h($b['BookID']) ?>" tabindex="-1">
+      <?php if ($b['CoverAt']): ?><img src="<?= h(image_url($b['BookID'], 1, $b['CoverAt'])) ?>" alt="<?= h($b['Title']) ?>的封面" loading="lazy">
+      <?php else: ?><span class="no-cover"><?= h(mb_substr($b['Title'], 0, 8)) ?></span><?php endif; ?>
+    </a>
+    <div>
     <h3><?= h($b['Title']) ?></h3>
     <p class="muted">作者：<?= h($b['Author'] ?? '—') ?><br>分類：<?= h($b['CategoryName']) ?>｜<?= h(CONDITIONS[$b['BookCondition']]) ?></p>
     <p><strong class="price">NT$ <?= h($b['Price']) ?></strong>
       <?php if ($b['BookStatus'] === 'reserved'): ?><span class="badge reserved">已保留</span><?php endif; ?></p>
     <a class="button" href="book_detail.php?id=<?= h($b['BookID']) ?>">查看詳情</a>
+    </div>
   </article>
 <?php endforeach; ?>
 </div>

@@ -59,7 +59,19 @@ CREATE TABLE book (
 /*!80000 SET SESSION innodb_ft_enable_stopword = OFF */;
 /*!80000 ALTER TABLE book ADD FULLTEXT KEY ft_book_title_author (Title, Author) WITH PARSER ngram */;
 
--- (4) 購買請求（預約關聯，M:N）
+-- (4) 書籍圖片：1 為封面，2～4 為目錄。圖片直接存資料庫，刪除刊登時由外鍵一併刪除
+CREATE TABLE book_image (
+  BookID     INT UNSIGNED     NOT NULL,
+  ImageNo    TINYINT UNSIGNED NOT NULL,
+  ImageData  MEDIUMBLOB       NOT NULL,
+  UploadedAt DATETIME         NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (BookID, ImageNo),
+  CONSTRAINT chk_image_no CHECK (ImageNo BETWEEN 1 AND 4),
+  CONSTRAINT fk_image_book FOREIGN KEY (BookID)
+    REFERENCES book (BookID) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- (5) 購買請求（預約關聯，M:N）
 CREATE TABLE purchase_request (
   BookID      INT UNSIGNED NOT NULL,
   BuyerID     VARCHAR(20)  NOT NULL,
@@ -74,7 +86,7 @@ CREATE TABLE purchase_request (
     REFERENCES member (StudentID) ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- (5) 成交紀錄
+-- (6) 成交紀錄
 CREATE TABLE trade (
   BookID     INT UNSIGNED NOT NULL,
   BuyerID    VARCHAR(20)  NOT NULL,
@@ -87,7 +99,7 @@ CREATE TABLE trade (
     REFERENCES purchase_request (BookID, BuyerID) ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- (6) 書籍狀態檢視表：狀態由資料推導，不另存欄位
+-- (7) 書籍狀態檢視表：狀態由資料推導，不另存欄位
 CREATE VIEW v_book_status AS
 SELECT b.BookID,
        -- COLLATE 不可省略：否則不同定序的連線（PHP、Workbench）比較 BookStatus 時，

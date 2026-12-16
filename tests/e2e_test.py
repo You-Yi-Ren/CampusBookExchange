@@ -5,7 +5,7 @@
 
     DB_USER=root DB_PASSWORD=xxx BASE_URL=http://localhost:8000 python tests/e2e_test.py
 """
-import http.cookiejar, os, re, subprocess, sys, threading, urllib.error, urllib.parse, urllib.request
+import http.cookiejar, os, re, struct, subprocess, sys, threading, urllib.error, urllib.parse, urllib.request, zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -66,6 +66,50 @@ class Client:
         return self.last
 
 
+def png(width, height, rgb=(200, 30, 30)):
+    """產生單色 PNG 測試圖"""
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    rows = (b"\0" + bytes(rgb) * width) * height
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def upload(client, path, fields, files):
+    """以 multipart/form-data 送出；files 為 {欄位: (檔名, 內容)}"""
+    b = "----cbetest"
+    body = b""
+    for k, v in {"csrf": client.token(), **fields}.items():
+        body += f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+    for k, (name, data) in files.items():
+        body += f'--{b}\r\nContent-Disposition: form-data; name="{k}"; filename="{name}"\r\nContent-Type: image/png\r\n\r\n'.encode() + data + b"\r\n"
+    req = urllib.request.Request(f"{BASE}/{path}", body + f"--{b}--\r\n".encode(),
+                                 {"Content-Type": f"multipart/form-data; boundary={b}"})
+    try:
+        with client.opener.open(req) as resp:
+            client.last = resp.read().decode()
+    except urllib.error.HTTPError as e:
+        client.last = e.read().decode()
+    return client.last
+
+
+def image(book_id, no):
+    """取得圖片；不存在時回傳 None"""
+    try:
+        with urllib.request.urlopen(f"{BASE}/image.php?id={book_id}&no={no}") as resp:
+            return resp.headers["Content-Type"], resp.read()
+    except urllib.error.HTTPError:
+        return None
+
+
+def jpeg_size(data):
+    i = 2
+    while data[i + 1] not in (0xC0, 0xC2):
+        i += 2 + struct.unpack(">H", data[i + 2:i + 4])[0]
+    h, w = struct.unpack(">HH", data[i + 5:i + 9])
+    return w, h
+
+
 def login(student_id, password="test1234"):
     c = Client()
     assert "歡迎回來" in c.submit("login.php", student_id=student_id, password=password), student_id
@@ -81,7 +125,7 @@ def buyer_of(book, state):
 
 
 # ---------- 重建資料庫 ----------
-for f in ("database/schema.sql", "database/seed.sql"):
+for f in ("database/schema.sql", "database/seed.sql", "database/seed_images.sql"):
     code, out = sql(f"source {f}", db=None)
     check(f"匯入 {f}", code == 0)
 
@@ -159,6 +203,38 @@ code, out = sql(f"DELETE FROM member WHERE StudentID='{buyer_of(1, 'accepted')}'
 check("#9 SQL 刪除有成交紀錄的會員被拒", code != 0 and "1451" in out)
 check("#9 資料全數保留", val("SELECT COUNT(*) FROM purchase_request WHERE BookID=1") == "2")
 check("已售出的書不可修改", "不可修改" in login(seller_of(1)).submit("edit_book.php?id=1", price="1", condition="new", note=""))
+
+# ---------- 書籍圖片：新增、替換、刪除 ----------
+pic = {**book, "title": "有圖片的書"}
+check("刊登並上傳封面與目錄", "刊登成功" in upload(new, "add_book.php", pic, {"image1": ("a.png", png(300, 200)), "image2": ("b.png", png(100, 900))}))
+pid = val("SELECT MAX(BookID) FROM book")
+check("新增 book_image 兩筆", val(f"SELECT GROUP_CONCAT(ImageNo ORDER BY ImageNo) FROM book_image WHERE BookID={pid}") == "1,2")
+check("圖片統一為 900×1200 的 JPEG", all(image(pid, n)[0] == "image/jpeg" and jpeg_size(image(pid, n)[1]) == (900, 1200) for n in (1, 2)))
+guest.open(f"book_detail.php?id={pid}")
+check("訪客在詳情頁看得到封面與目錄", f"image.php?id={pid}&amp;no=1" in guest.last and f"image.php?id={pid}&amp;no=2" in guest.last)
+guest.open("index.php?q=" + urllib.parse.quote("有圖片的書"))
+check("首頁顯示封面", f"image.php?id={pid}&amp;no=1" in guest.last)
+guest.open("book_detail.php?id=40")
+check("沒有圖片的書顯示書名色塊", 'class="cover"' in guest.last and "image.php" not in guest.last)
+before = val("SELECT COUNT(*) FROM book")
+for label, name, data in (("PHP 檔偽裝成圖片", "x.png", b"<?php echo 1;"), ("GIF", "x.gif", b"GIF89a\x01\x00\x01\x00\x00\x00\x00;"),
+                          ("損壞的 PNG", "x.png", png(50, 50)[:60])):
+    upload(new, "add_book.php", pic, {"image1": (name, data)})
+    check(f"拒絕{label}，且保留已填的書名", "封面" in new.last and "flash error" in new.last and 'value="有圖片的書"' in new.last)
+check("尺寸過大被拒", "尺寸太大" in upload(new, "add_book.php", pic, {"image1": ("big.png", png(6000, 5000))}))
+check("檔案過大被拒", "太大" in upload(new, "add_book.php", pic, {"image1": ("big.png", png(10, 10) + b"0" * 6_000_000)}))
+check("表單總量過大有清楚訊息", "總大小超過" in upload(new, "add_book.php", pic, {"image1": ("big.png", b"0" * 9_000_000)}))
+check("圖片不合格時不會新增書籍", val("SELECT COUNT(*) FROM book") == before)
+edit = dict(price="300", condition="fair", note="")
+old = image(pid, 1)[1]
+check("替換封面", "已更新" in upload(new, f"edit_book.php?id={pid}", edit, {"image1": ("c.png", png(300, 400, (0, 90, 200)))}) and image(pid, 1)[1] != old)
+check("刪除目錄圖片", "已更新" in upload(new, f"edit_book.php?id={pid}", {**edit, "remove2": "1"}, {}) and image(pid, 2) is None)
+check("只改資料時圖片不變", image(pid, 1) is not None)
+now = image(pid, 1)[1]
+check("他人不可替換圖片", "無權限" in upload(login("S1100001"), f"edit_book.php?id={pid}", edit, {"image1": ("d.png", png(9, 9))}) and image(pid, 1)[1] == now)
+code, out = sql(f"INSERT INTO book_image (BookID, ImageNo, ImageData) VALUES ({pid}, 5, 'x')")
+check("資料庫拒絕第 5 張圖片", code != 0)
+check("刪除刊登時圖片一併刪除", "刊登已刪除" in new.submit("delete_book.php", book_id=pid) and val(f"SELECT COUNT(*) FROM book_image WHERE BookID={pid}") == "0")
 
 # ---------- 限制 C1、C3、主鍵；驗收 3、4、6、7、8 ----------
 code, out = sql(f"INSERT INTO purchase_request (BookID,BuyerID) VALUES (40,'{seller_of(40)}')")
@@ -238,5 +314,6 @@ check("#5 並行接受只有一人成功（11 回合）", ok)
 
 sql("source database/schema.sql", db=None)
 sql("source database/seed.sql", db=None)
+sql("source database/seed_images.sql", db=None)
 print("\n失敗項目：", failures if failures else "無")
 sys.exit(1 if failures else 0)
