@@ -1,6 +1,7 @@
 <?php
 /** 書籍詳細資料；登入的非賣家會員可在此提出購買請求。四表 JOIN */
 require __DIR__ . '/../includes/functions.php';
+require __DIR__ . '/../includes/images.php';
 
 $id = (int)input('id', 'get');
 // 只取賣家姓名，不取聯絡方式
@@ -22,11 +23,26 @@ $mine = $me === null ? null : query(
     'SELECT State FROM purchase_request WHERE BookID = ? AND BuyerID = ?', [$id, $me]
 )->fetchColumn();
 
+$images = book_images($id);
+
 $pageTitle = $book['Title'];
 require __DIR__ . '/../includes/header.php';
 ?>
 <div class="detail">
+  <?php if ($images): $first = array_key_first($images); ?>
+  <div class="gallery">
+    <a class="main" href="<?= h($images[$first]) ?>" target="_blank" title="開啟原圖"><img src="<?= h($images[$first]) ?>" alt="<?= IMAGE_SLOTS[$first] ?>"></a>
+    <?php if (count($images) > 1): ?>
+    <div class="thumbs">
+      <?php foreach ($images as $no => $url): ?>
+        <a href="<?= h($url) ?>" <?= $no === $first ? 'aria-current' : '' ?>><img src="<?= h($url) ?>" alt="<?= IMAGE_SLOTS[$no] ?>"><span><?= IMAGE_SLOTS[$no] ?></span></a>
+      <?php endforeach; ?>
+    </div>
+    <?php endif; ?>
+  </div>
+  <?php else: ?>
   <div class="cover"><?= h(mb_substr($book['Title'], 0, 8)) ?></div>
+  <?php endif; ?>
   <div class="card">
     <h1><?= h($book['Title']) ?></h1>
     <p>作者：<?= h($book['Author'] ?? '—') ?><br>
@@ -61,4 +77,5 @@ require __DIR__ . '/../includes/header.php';
     </form>
   <?php endif; ?>
 </section>
+<script src="assets/images.js"></script>
 <?php require __DIR__ . '/../includes/footer.php'; ?>

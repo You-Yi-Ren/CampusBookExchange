@@ -1,6 +1,7 @@
 <?php
-/** 刊登新書（新增 book）。售價於前端、後端、資料庫 CHECK 三層檢查 */
+/** 刊登新書（新增 book、book_image）。售價於前端、後端、資料庫 CHECK 三層檢查 */
 require __DIR__ . '/../includes/auth.php';
+require __DIR__ . '/../includes/images.php';
 
 $error = '';
 $f = ['title' => '', 'author' => '', 'category' => '', 'price' => '', 'condition' => '', 'note' => ''];
@@ -25,18 +26,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif (mb_strlen($f['note']) > 500) {
         $error = '備註最多 500 字';
     } else {
-        query(
-            'INSERT INTO book (Title, Author, Price, BookCondition, Note, SellerID, CategoryID) VALUES (?, ?, ?, ?, ?, ?, ?)',
-            [$f['title'], $f['author'] ?: null, $price, $f['condition'], $f['note'] ?: null, current_user_id(), (int)$f['category']]
-        );
-        flash('刊登成功');
+        try {
+            $images = uploaded_images();
+        } catch (DomainException $e) {
+            $error = $e->getMessage();
+        }
+    }
+    if ($error === '') {
+        // 書籍與圖片要一起成功，否則都不寫入
+        transaction(function () use ($f, $price, $images) {
+            query(
+                'INSERT INTO book (Title, Author, Price, BookCondition, Note, SellerID, CategoryID) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                [$f['title'], $f['author'] ?: null, $price, $f['condition'], $f['note'] ?: null, current_user_id(), (int)$f['category']]
+            );
+            save_images((int)db()->lastInsertId(), $images);
+        }, '刊登成功');
         redirect('manage_books.php');
     }
 }
 $pageTitle = '刊登二手書';
 require __DIR__ . '/../includes/header.php';
 ?>
-<form method="post" class="card stack narrow">
+<form method="post" enctype="multipart/form-data" class="card stack narrow">
   <h1>刊登二手書</h1>
   <?php if ($error): ?><div class="flash error"><?= h($error) ?></div><?php endif; ?>
   <?= csrf_field() ?>
@@ -58,8 +69,10 @@ require __DIR__ . '/../includes/header.php';
       <?php endforeach; ?>
     </select></label>
   <label>備註（500 字內）<textarea name="note" maxlength="500" rows="4"><?= h($f['note']) ?></textarea></label>
+  <?php image_fields(); ?>
   <p class="muted">刊登者自動取自登入帳號</p>
   <button>確認刊登</button>
   <a href="manage_books.php">取消</a>
 </form>
+<script src="assets/images.js"></script>
 <?php require __DIR__ . '/../includes/footer.php'; ?>
